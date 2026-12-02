@@ -159,6 +159,45 @@ function normalizeCsvBirthDate(value){
   }
   return `${match[1]}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
 }
+// Export is intentionally not based on staffRows: it excludes DOB and may be filtered by the UI.
+// Retrieve only after the admin has explicitly requested the full 2026 staff export.
+function csvValue(value){
+  const raw=String(value??'');
+  // Prevent Excel from executing user-supplied names as spreadsheet formulas.
+  const safe=/^[\s\u0000-\u001f]*[=+@\-\t\r]/.test(raw)?`'${raw}`:raw;
+  return `"${safe.replace(/"/g,'""')}"`;
+}
+$('exportStaffCsv').onclick=async()=>{
+  if(!adminReady)return alert('管理者認証を確認してください。');
+  if(!confirm('2026年の登録スタッフ全員の社員番号・氏名・生年月日をCSV出力します。個人情報を含みます。よろしいですか？'))return;
+  const button=$('exportStaffCsv');const original=button.textContent;
+  button.disabled=true;button.textContent='出力中…';
+  try{
+    const {data,error}=await withTimeout(
+      supabase.functions.invoke('staff-auth',{body:{action:'admin-export-staff-csv',year:YEAR}}),
+      30000,'スタッフ情報の取得がタイムアウトしました。'
+    );
+    if(error||!data?.ok)throw new Error(data?.message||error?.message||'スタッフ情報を取得できませんでした。');
+    const rows=data.rows;
+    if(!Array.isArray(rows))throw new Error('CSV出力データの形式が不正です。');
+    const content=[
+      'staff_id,display_name,birth_date',
+      ...rows.map(row=>[row.staff_id,row.display_name,(
+        /^\d{4}-\d{2}-\d{2}$/.test(String(row.birth_date||''))?
+          String(row.birth_date).replace(/-/g,'/'):
+          String(row.birth_date||'')
+      )].map(csvValue).join(','))
+    ].join('\r\n')+'\r\n';
+    const blob=new Blob(['\uFEFF',content],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const anchor=document.createElement('a');anchor.href=url;anchor.download=`staff_registered_${YEAR}.csv`;
+    document.body.appendChild(anchor);anchor.click();anchor.remove();
+    // Release after the browser has received the link.
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(err){alert(err?.message||'CSV出力に失敗しました。')}
+  finally{button.disabled=false;button.textContent=original}
+};
+
 $('downloadTemplate').onclick=()=>{const csv='staff_id,display_name,birth_date\r\n"0001","山田 太郎","1990/1/1"\r\n';const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='staff_import_template.csv';a.click();URL.revokeObjectURL(a.href)};
 $('importCsv').onclick=async()=>{hide($('csvError'));hide($('csvSuccess'));const file=$('csvFile').files[0];if(!file)return show($('csvError'),'CSVファイルを選択してください。');const rows=parseCsv(await file.text());if(rows.length<2)return show($('csvError'),'登録するデータがありません。');const header=rows[0].map(v=>v.trim().toLowerCase());const required=['staff_id','display_name','birth_date'];if(required.some((h,i)=>header[i]!==h)||header.length!==3)return show($('csvError'),'1行目は staff_id,display_name,birth_date の3列にしてください。');const errors=[];const parsedRows=[];$('importCsv').disabled=true;for(let i=1;i<rows.length;i++){const [staffId='',name='',dob='']=rows[i].map(v=>v.trim());try{if(!/^\d{4}$/.test(staffId))throw new Error('スタッフIDは4桁で入力してください');if(!name)throw new Error('氏名が空です');const normalizedDob=normalizeCsvBirthDate(dob);parsedRows.push({row_number:i+1,staff_id:staffId,display_name:name,birth_date:normalizedDob})}catch(err){errors.push(`${i+1}行目: ${err.message}`)}}let success=0;if(parsedRows.length){const {data,error}=await supabase.functions.invoke('staff-auth',{body:{action:'admin-bulk-register',year:YEAR,rows:parsedRows}});if(error)errors.push(`一括登録処理: ${error.message}`);else if(!data?.ok)errors.push(`一括登録処理: ${data?.message||'登録に失敗しました。'}`);else{success=Number(data.success||0);for(const item of data.errors||[])errors.push(`${item.row_number}行目: ${item.message}`)}}$('importCsv').disabled=false;await load();if(success)show($('csvSuccess'),`${success}件を登録しました。`);if(errors.length)show($('csvError'),`登録できなかった行があります。\n${errors.join('\n')}`)};
 

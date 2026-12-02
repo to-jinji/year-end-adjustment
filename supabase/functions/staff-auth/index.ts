@@ -80,6 +80,35 @@ Deno.serve(async(req)=>{
   if(body.action==='admin-update-common-deadline'){
    const auth=await requireAdmin();if(auth.error)return auth.error;const year=Number(body.year||0);const editableUntil=String(body.editable_until||'');if(year!==2026||!editableUntil||Number.isNaN(new Date(editableUntil).getTime()))return json({ok:false,message:'編集期限を確認してください。'},400);const {error}=await db.from('year_settings').upsert({year,default_editable_until:editableUntil,updated_at:new Date().toISOString()},{onConflict:'year'});if(error)return json({ok:false,message:error.message},500);return json({ok:true})
   }
+  if(body.action==='admin-export-staff-csv'){
+   const auth=await requireAdmin();if(auth.error)return auth.error;
+   if(Number(body.year)!==2026)return json({ok:false,message:'対象年が正しくありません。'},400);
+   // The service-role query is intentionally only reachable after admin + MFA validation.
+   // Pagination avoids the default 1,000-row Supabase PostgREST response limit.
+   const pageSize=500;
+   const allRows:{staff_id:string;display_name:string;birth_date:string}[]=[];
+   for(let offset=0;;offset+=pageSize){
+    const {data,error}=await db.from('staff_assignments')
+      .select('id,staff_members!inner(staff_id,display_name,birth_date)')
+      .eq('year',2026).order('id',{ascending:true}).range(offset,offset+pageSize-1);
+    if(error)return json({ok:false,message:'スタッフ情報の取得に失敗しました。'},500);
+    for(const item of data||[]){
+     const member=item.staff_members as any;
+     if(!member)continue;
+     allRows.push({
+      staff_id:String(member.staff_id??''),
+      display_name:String(member.display_name??''),
+      birth_date:String(member.birth_date??'')
+     });
+    }
+    if((data||[]).length<pageSize)break;
+    if(offset>100000)return json({ok:false,message:'対象件数が多いため出力を中断しました。'},413);
+   }
+   allRows.sort((a,b)=>a.staff_id.localeCompare(b.staff_id,'ja',{numeric:true}));
+   return new Response(JSON.stringify({ok:true,rows:allRows}),{
+    status:200,headers:{...corsHeaders,'Content-Type':'application/json','Cache-Control':'no-store','Pragma':'no-cache'}
+   });
+  }
   if(body.action==='admin-get-staff-birth-date' || body.action==='admin-update-staff-birth-date'){
    const auth=await requireAdmin();if(auth.error)return auth.error;
    const assignmentId=String(body.assignment_id||'').trim();
