@@ -80,6 +80,27 @@ Deno.serve(async(req)=>{
   if(body.action==='admin-update-common-deadline'){
    const auth=await requireAdmin();if(auth.error)return auth.error;const year=Number(body.year||0);const editableUntil=String(body.editable_until||'');if(year!==2026||!editableUntil||Number.isNaN(new Date(editableUntil).getTime()))return json({ok:false,message:'編集期限を確認してください。'},400);const {error}=await db.from('year_settings').upsert({year,default_editable_until:editableUntil,updated_at:new Date().toISOString()},{onConflict:'year'});if(error)return json({ok:false,message:error.message},500);return json({ok:true})
   }
+  if(body.action==='admin-get-staff-birth-date' || body.action==='admin-update-staff-birth-date'){
+   const auth=await requireAdmin();if(auth.error)return auth.error;
+   const assignmentId=String(body.assignment_id||'').trim();
+   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assignmentId))return json({ok:false,message:'対象スタッフを確認してください。'},400);
+   const {data:a,error:aError}=await db.from('staff_assignments').select('id,staff_member_id,staff_members!inner(staff_id,display_name,birth_date)').eq('year',2026).eq('id',assignmentId).maybeSingle();
+   if(aError||!a)return json({ok:false,message:'対象スタッフが見つかりません。'},404);
+   const member=a.staff_members as any;
+   if(body.action==='admin-get-staff-birth-date')return json({ok:true,staff_id:member.staff_id,display_name:member.display_name,birth_date:member.birth_date});
+   const date=String(body.birth_date||'').trim();
+   const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+   if(!m)return json({ok:false,message:'生年月日はYYYY-MM-DD形式で入力してください。'},400);
+   const year=Number(m[1]),month=Number(m[2]),day=Number(m[3]);
+   const actual=new Date(Date.UTC(year,month-1,day));
+   if(year<1900||year>2026||actual.getUTCFullYear()!==year||actual.getUTCMonth()!==month-1||actual.getUTCDate()!==day)return json({ok:false,message:'存在する生年月日を入力してください。'},400);
+   const {error:updateError}=await db.from('staff_members').update({birth_date:date,updated_at:new Date().toISOString()}).eq('id',a.staff_member_id);
+   if(updateError)return json({ok:false,message:'生年月日を更新できませんでした。'},500);
+   // Old unconsumed verification tokens must not survive a correction of identity data.
+   const {error:tokenError}=await db.from('staff_verification_tokens').delete().eq('staff_assignment_id',assignmentId).is('used_at',null);
+   if(tokenError)console.error('Verification token cleanup failed',tokenError);
+   return json({ok:true,staff_id:member.staff_id,display_name:member.display_name,birth_date:date});
+  }
   if(body.action==='admin-register'){
    const auth=await requireAdmin();if(auth.error)return auth.error;const year=Number(body.year||0);const staffId=String(body.staff_id||'').trim();const displayName=String(body.display_name||'').trim();const birthDate=String(body.birth_date||'').trim();if(year!==2026||!/^\d{4}$/.test(staffId)||!displayName||!/^\d{4}-\d{2}-\d{2}$/.test(birthDate))return json({ok:false,message:'登録内容を確認してください。'},400);const deadline=await getDefaultDeadline(year);const {data:member,error:memberError}=await db.from('staff_members').upsert({staff_id:staffId,display_name:displayName,birth_date:birthDate,updated_at:new Date().toISOString()},{onConflict:'staff_id'}).select('id').single();if(memberError||!member)return json({ok:false,message:memberError?.message||'スタッフ情報を登録できませんでした。'},500);const {error:assignmentError}=await db.from('staff_assignments').upsert({staff_member_id:member.id,year,editable_until:deadline,updated_at:new Date().toISOString()},{onConflict:'staff_member_id,year'});if(assignmentError)return json({ok:false,message:assignmentError.message},500);return json({ok:true})
   }

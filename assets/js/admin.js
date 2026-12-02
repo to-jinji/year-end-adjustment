@@ -79,9 +79,10 @@ function renderRows(rows){
   $('rows').innerHTML=rows.map(r=>{
     const effective=effectiveDeadline(r);const deadline=effective?new Date(effective).toLocaleString('ja-JP'):'未設定';const overrideBadge=r.editable_until_override?'<span class="mini-badge">個別</span>':'';
     const pwAction=r.password_set?`<button class="action-menu-item reset-pw" data-assignment="${r.id}" data-name="${escapeHtml(r.staff_members.display_name)}">PW再発行</button>`:'<span class="action-menu-item disabled-menu-item">PW再発行（初回設定前）</span>';
+    const dobAction=`<button class="action-menu-item edit-birth-date" data-assignment="${r.id}" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}">生年月日を確認・修正</button>`;
     const unlockAction=`<button class="action-menu-item unlock-auth" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}">本人確認ロック解除</button>`;
     const calculated=!!payrollOf(r)?.calculated_at;const calcBadge=calculated?'<div class="mini-badge" style="margin-bottom:6px">計算済み</div>':'<div class="muted" style="font-size:12px;margin-bottom:6px">未計算</div>';
-    return `<tr><td><input class="adjustment-select" type="checkbox" data-assignment="${r.id}" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}" aria-label="${escapeHtml(r.staff_members.display_name)}を選択"></td><td>${escapeHtml(r.staff_members.staff_id)}</td><td>${escapeHtml(r.staff_members.display_name)}</td><td>${escapeHtml(r.status)}</td><td>${r.password_set?'設定済':'未設定'}</td><td><div>${deadline} ${overrideBadge}</div><div class="deadline-actions"><input class="deadline-input" data-assignment="${r.id}" type="datetime-local" value="${r.editable_until_override?toLocalInput(r.editable_until_override):''}" aria-label="個別編集期限"><button class="btn secondary tiny save-deadline" data-assignment="${r.id}">個別設定</button>${r.editable_until_override?`<button class="btn link-btn tiny clear-deadline" data-assignment="${r.id}">共通に戻す</button>`:''}</div></td><td><div class="adjustment-cell">${calcBadge}<button class="btn tiny adjustment-btn" data-assignment="${r.id}" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}">給与・計算</button></div></td><td><details class="action-menu"><summary class="btn secondary tiny action-menu-trigger">操作</summary><div class="action-menu-panel">${pwAction}${unlockAction}<a class="action-menu-item" href="./fuyou-declaration.html?id=${r.id}&v=0.13.0">扶養控除等申告書</a><a class="action-menu-item" href="./staff-edit.html?id=${r.id}">回答修正</a><button class="action-menu-item danger-text delete-staff" data-assignment="${r.id}" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}">削除</button></div></details></td></tr>`;
+    return `<tr><td><input class="adjustment-select" type="checkbox" data-assignment="${r.id}" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}" aria-label="${escapeHtml(r.staff_members.display_name)}を選択"></td><td>${escapeHtml(r.staff_members.staff_id)}</td><td>${escapeHtml(r.staff_members.display_name)}</td><td>${escapeHtml(r.status)}</td><td>${r.password_set?'設定済':'未設定'}</td><td><div>${deadline} ${overrideBadge}</div><div class="deadline-actions"><input class="deadline-input" data-assignment="${r.id}" type="datetime-local" value="${r.editable_until_override?toLocalInput(r.editable_until_override):''}" aria-label="個別編集期限"><button class="btn secondary tiny save-deadline" data-assignment="${r.id}">個別設定</button>${r.editable_until_override?`<button class="btn link-btn tiny clear-deadline" data-assignment="${r.id}">共通に戻す</button>`:''}</div></td><td><div class="adjustment-cell">${calcBadge}<button class="btn tiny adjustment-btn" data-assignment="${r.id}" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}">給与・計算</button></div></td><td><details class="action-menu"><summary class="btn secondary tiny action-menu-trigger">操作</summary><div class="action-menu-panel">${pwAction}${unlockAction}${dobAction}<a class="action-menu-item" href="./fuyou-declaration.html?id=${r.id}&v=0.13.0">扶養控除等申告書</a><a class="action-menu-item" href="./staff-edit.html?id=${r.id}">回答修正</a><button class="action-menu-item danger-text delete-staff" data-assignment="${r.id}" data-staff-id="${escapeHtml(r.staff_members.staff_id)}" data-name="${escapeHtml(r.staff_members.display_name)}">削除</button></div></details></td></tr>`;
   }).join('');
   if(!rows.length)$('rows').innerHTML='<tr><td colspan="8" class="muted">条件に一致するスタッフはいません。</td></tr>';
   updateSelectionCount();
@@ -189,11 +190,58 @@ document.addEventListener('click',async e=>{const t=e.target;if(!(t instanceof H
   if(t.classList.contains('reset-pw')){if(!confirm(`${t.dataset.name}さんのパスワードを再発行します。現在のパスワードは使用できなくなります。よろしいですか？`))return;t.disabled=true;let data=null,error=null;try{const result=await supabase.functions.invoke('staff-auth',{body:{action:'admin-reset-password',assignment_id:t.dataset.assignment}});data=result.data;error=result.error;if(error&&error.context){try{const detail=await error.context.json();if(detail?.message)data=detail}catch{}}}catch(err){error=err}finally{t.disabled=false}if(error||!data?.ok)return alert(data?.message||error?.message||'再発行に失敗しました。');$('passwordModalText').textContent=`${data.staff_id} ${data.display_name} さんの仮パスワードです。次回ログイン時に本人が任意のパスワードへ変更します。`;$('temporaryPassword').textContent=data.temporary_password;$('passwordModal').classList.remove('hidden')}
   if(t.classList.contains('adjustment-btn'))await openAdjustment(t.dataset.assignment,t.dataset.staffId,t.dataset.name);
   if(t.classList.contains('confirm-correction')){if(!confirm('この修正のお知らせを確認済みにします。よろしいですか？'))return;t.disabled=true;const {error}=await supabase.rpc('admin_confirm_correction_notice',{p_request_id:t.dataset.request});t.disabled=false;if(error)return alert(error.message);await loadCorrectionRequests()}
+  if(t.classList.contains('edit-birth-date')){
+    t.disabled=true;
+    try{
+      const result=await invokeStaffDateAction('admin-get-staff-birth-date',{assignment_id:t.dataset.assignment});
+      const data=result.data;
+      if(!data?.ok)throw new Error(data?.message||'生年月日を取得できませんでした。');
+      currentBirthAssignmentId=t.dataset.assignment;
+      $('birthDateStaff').textContent=`${data.staff_id} ${data.display_name}`;
+      $('birthDateValue').value=data.birth_date||'';
+      hide($('birthDateError'));
+      $('birthDateSuccess').textContent='';
+      $('birthDateModal').classList.remove('hidden');
+    }catch(err){alert(err.message||'生年月日の確認に失敗しました。')}
+    finally{t.disabled=false;}
+  }
   if(t.classList.contains('unlock-auth')){if(!confirm(`${t.dataset.staffId} ${t.dataset.name} の本人確認ロックを解除します。よろしいですか？`))return;t.disabled=true;const {error}=await supabase.rpc('admin_unlock_staff_auth',{p_staff_id:t.dataset.staffId});t.disabled=false;if(error)return alert(error.message);alert('スタッフID単位の本人確認ロックを解除しました。IP単位の保護ロックは30分で自動解除されます。')}
   if(t.classList.contains('delete-staff')){const label=`${t.dataset.staffId} ${t.dataset.name}`;if(!confirm(`${label} を削除します。\n年末調整の回答、添付書類、ログインアカウントも削除されます。\nこの操作は元に戻せません。よろしいですか？`))return;const typed=prompt(`確認のためスタッフID「${t.dataset.staffId}」を入力してください。`);if(typed!==t.dataset.staffId)return alert('スタッフIDが一致しないため削除を中止しました。');t.disabled=true;const {data,error}=await supabase.functions.invoke('staff-auth',{body:{action:'admin-delete-staff',assignment_id:t.dataset.assignment}});t.disabled=false;if(error||!data?.ok)return alert(data?.message||error?.message||'削除に失敗しました。');alert(`${label} を削除しました。`);await load()}
 });
 $('copyPassword').onclick=async()=>{try{await navigator.clipboard.writeText($('temporaryPassword').textContent);$('copyPassword').textContent='コピー済み';setTimeout(()=>$('copyPassword').textContent='コピー',1500)}catch{alert('コピーできませんでした。')}};
 $('closePasswordModal').onclick=()=>{$('temporaryPassword').textContent='';$('passwordModal').classList.add('hidden')};
+let currentBirthAssignmentId='';
+async function invokeStaffDateAction(action,extra){
+  const result=await supabase.functions.invoke('staff-auth',{body:{action,...extra}});
+  if(result.error){
+    let message=result.error.message||'通信に失敗しました。';
+    if(result.error.context){try{const detail=await result.error.context.json();message=detail?.message||message}catch{}}
+    throw new Error(message);
+  }
+  return result;
+}
+function closeBirthDateModal(){
+  currentBirthAssignmentId='';$('birthDateStaff').textContent='';$('birthDateValue').value='';
+  hide($('birthDateError'));
+  $('birthDateSuccess').textContent='';$('birthDateModal').classList.add('hidden');
+}
+$('closeBirthDateModal').onclick=closeBirthDateModal;
+$('saveBirthDate').onclick=async()=>{
+  if(!currentBirthAssignmentId)return;
+  const input=$('birthDateValue'),value=input.value;
+  hide($('birthDateError'));
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return show($('birthDateError'),'生年月日をYYYY-MM-DD形式で入力してください。');
+  if(!confirm(`${$('birthDateStaff').textContent} の登録生年月日を ${value} に変更します。よろしいですか？`))return;
+  const button=$('saveBirthDate');button.disabled=true;button.textContent='保存中…';
+  try{
+    const result=await invokeStaffDateAction('admin-update-staff-birth-date',{assignment_id:currentBirthAssignmentId,birth_date:value});
+    if(!result.data?.ok)throw new Error(result.data?.message||'生年月日を更新できませんでした。');
+    input.value=result.data.birth_date;
+    $('birthDateSuccess').textContent='生年月日を更新しました。本人確認に使用する登録情報も変更されています。';
+  }catch(err){show($('birthDateError'),err.message||'更新できませんでした。')}
+  finally{button.disabled=false;button.textContent='生年月日を保存';}
+};
+
 (async()=>{
   const ok=await ensureAdminAuth();
   if(!ok)return;
