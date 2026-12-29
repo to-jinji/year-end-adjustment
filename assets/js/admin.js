@@ -1,5 +1,6 @@
 import './date-year-guard.js?v=0.13.1';
 import {supabase} from './supabase.js';
+import {fetchAnswers,buildAnswersTable} from './admin-answers-csv.js?v=0.13.6';
 const YEAR=2026;
 const $=id=>document.getElementById(id);
 
@@ -193,6 +194,26 @@ $('exportStaffCsv').onclick=async()=>{
     const anchor=document.createElement('a');anchor.href=url;anchor.download=`staff_registered_${YEAR}.csv`;
     document.body.appendChild(anchor);anchor.click();anchor.remove();
     // Release after the browser has received the link.
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(err){alert(err?.message||'CSV出力に失敗しました。')}
+  finally{button.disabled=false;button.textContent=original}
+};
+
+// 入力中〜完了のスタッフ全員の回答内容を1人1行でCSV出力する（未登録は対象外）。
+$('exportAnswersCsv').onclick=async()=>{
+  if(!adminReady)return alert('管理者認証を確認してください。');
+  if(!confirm('入力中・提出済みなど、入力を始めたスタッフ全員の回答内容をCSV出力します（未登録の人は含みません）。\n住所・家族・所得などの個人情報を含みます。よろしいですか？'))return;
+  const button=$('exportAnswersCsv');const original=button.textContent;
+  button.disabled=true;button.textContent='出力中…';
+  try{
+    const answers=await withTimeout(fetchAnswers(supabase,YEAR),60000,'回答内容の取得がタイムアウトしました。');
+    if(!answers.length)throw new Error('出力対象のスタッフがいません。');
+    const {header,rows}=buildAnswersTable(answers);
+    const content=[header,...rows].map(row=>row.map(v=>csvValue(String(v??'').replace(/\s*[\r\n]+\s*/g,' '))).join(',')).join('\r\n')+'\r\n';
+    const url=URL.createObjectURL(new Blob(['\uFEFF',content],{type:'text/csv;charset=utf-8'}));
+    const now=toLocalInput(new Date().toISOString()).replace(/[-:]/g,'').replace('T','_');
+    const anchor=document.createElement('a');anchor.href=url;anchor.download=`年末調整_回答内容_${YEAR}_${now}.csv`;
+    document.body.appendChild(anchor);anchor.click();anchor.remove();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(err){alert(err?.message||'CSV出力に失敗しました。')}
   finally{button.disabled=false;button.textContent=original}
