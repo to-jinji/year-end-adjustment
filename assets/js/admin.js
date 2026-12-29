@@ -1,6 +1,7 @@
 import './date-year-guard.js?v=0.13.1';
 import {supabase} from './supabase.js';
-import {fetchAnswers,buildAnswersTables,answersToExcel} from './admin-answers-excel.js?v=0.13.7';
+import {fetchAnswers,buildAnswersTables,answersToExcel} from './admin-answers-excel.js?v=0.13.8';
+import {documentsToZip} from './admin-documents-zip.js?v=0.13.8';
 const YEAR=2026;
 const $=id=>document.getElementById(id);
 
@@ -217,6 +218,23 @@ $('exportAnswersExcel').onclick=async()=>{
     document.body.appendChild(anchor);anchor.click();anchor.remove();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(err){alert(err?.message||'Excel出力に失敗しました。')}
+  finally{button.disabled=false;button.textContent=original}
+};
+
+// 添付書類をまとめてzipで落とす（TO WORKSへの取り込み用）。
+$('exportDocumentsZip').onclick=async()=>{
+  if(!adminReady)return alert('管理者認証を確認してください。');
+  if(!confirm('スタッフが添付した書類をすべてzipでダウンロードします。\n個人情報を含みます。よろしいですか？'))return;
+  const button=$('exportDocumentsZip');const original=button.textContent;
+  button.disabled=true;button.textContent='準備中…';
+  try{
+    const {blob,count,failed}=await documentsToZip(supabase,YEAR,(done,total)=>{button.textContent=`取得中… ${done}/${total}`});
+    const url=URL.createObjectURL(blob);
+    const anchor=document.createElement('a');anchor.href=url;anchor.download=`年末調整_添付書類_${YEAR}.zip`;
+    document.body.appendChild(anchor);anchor.click();anchor.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+    if(failed.length)alert(`${count}件をダウンロードしました。次の${failed.length}件は取得できませんでした。\n${failed.join('\n')}`);
+  }catch(err){alert(err?.message||'ダウンロードに失敗しました。')}
   finally{button.disabled=false;button.textContent=original}
 };
 
